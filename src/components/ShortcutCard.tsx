@@ -1,4 +1,4 @@
-import React from 'react';
+// React import not needed with modern JSX transform
 import { Shortcut, Action } from '../types';
 import { truncatePath } from '../lib/pathUtils';
 import { openInExplorer, openInTerminal, openInVscode } from '../lib/invoke';

@@ -1,4 +1,4 @@
-import React from 'react';
+// React import not needed with modern JSX transform
 
 interface Props {
   editMode: boolean;

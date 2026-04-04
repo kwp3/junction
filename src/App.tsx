@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { Shortcut } from './types';
 import { useShortcuts } from './hooks/useShortcuts';
 import { ToastProvider } from './components/Toast';
