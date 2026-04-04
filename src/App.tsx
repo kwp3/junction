@@ -1,53 +1,71 @@
-import { useState } from "react";
-import reactLogo from "./assets/react.svg";
-import "./App.css";
+import React, { useState } from 'react';
+import { Shortcut } from './types';
+import { useShortcuts } from './hooks/useShortcuts';
+import { ToastProvider } from './components/Toast';
+import { TopBar } from './components/TopBar';
+import { CardGrid } from './components/CardGrid';
+import { AddShortcutForm } from './components/AddShortcutForm';
 
-function App() {
-  const [greetMsg, setGreetMsg] = useState("");
-  const [name, setName] = useState("");
+function AppInner() {
+  const { shortcuts, configError, addShortcut, updateShortcut, deleteShortcut } = useShortcuts();
+  const [editMode, setEditMode] = useState(false);
+  const [formOpen, setFormOpen] = useState(false);
+  const [editingShortcut, setEditingShortcut] = useState<Shortcut | undefined>();
 
-  async function greet() {
-    // Learn more about Tauri commands at https://tauri.app/v2/guides/commands
-    // setGreetMsg(await invoke("greet", { name }));
-    setGreetMsg(`Hello, ${name}!`);
+  function openAdd() {
+    setEditingShortcut(undefined);
+    setFormOpen(true);
+  }
+
+  function openEdit(shortcut: Shortcut) {
+    setEditingShortcut(shortcut);
+    setFormOpen(true);
+  }
+
+  function handleFormSubmit(data: Omit<Shortcut, 'id'>) {
+    if (editingShortcut) {
+      updateShortcut(editingShortcut.id, data);
+    } else {
+      addShortcut(data);
+    }
+    setFormOpen(false);
   }
 
   return (
-    <main className="container">
-      <h1>Welcome to Junction</h1>
-
-      <div className="row">
-        <a href="https://vitejs.dev" target="_blank">
-          <img src="/vite.svg" className="logo vite" alt="Vite logo" />
-        </a>
-        <a href="https://tauri.app" target="_blank">
-          <img src="/tauri.svg" className="logo tauri" alt="Tauri logo" />
-        </a>
-        <a href="https://reactjs.org" target="_blank">
-          <img src={reactLogo} className="logo react" alt="React logo" />
-        </a>
-      </div>
-
-      <p>Click on the Tauri, Vite, and React logos to learn more.</p>
-
-      <form
-        className="row"
-        onSubmit={(e) => {
-          e.preventDefault();
-          greet();
-        }}
-      >
-        <input
-          id="greet-input"
-          onChange={(e) => setName(e.currentTarget.value)}
-          placeholder="Enter a name..."
+    <div className="app">
+      {configError && (
+        <div className="config-error-banner">
+          Could not load your shortcuts — defaults restored.
+        </div>
+      )}
+      <TopBar
+        editMode={editMode}
+        onToggleEditMode={() => setEditMode(m => !m)}
+        onAddClick={openAdd}
+      />
+      <main className="app__content">
+        <CardGrid
+          shortcuts={shortcuts}
+          editMode={editMode}
+          onEdit={openEdit}
+          onDelete={deleteShortcut}
         />
-        <button type="submit">Greet</button>
-      </form>
-
-      <p>{greetMsg}</p>
-    </main>
+      </main>
+      {formOpen && (
+        <AddShortcutForm
+          initial={editingShortcut}
+          onSubmit={handleFormSubmit}
+          onCancel={() => setFormOpen(false)}
+        />
+      )}
+    </div>
   );
 }
 
-export default App;
+export default function App() {
+  return (
+    <ToastProvider>
+      <AppInner />
+    </ToastProvider>
+  );
+}
