@@ -2,7 +2,7 @@ import { OsTag } from '../types';
 
 export function detectOsTag(path: string): OsTag {
   const trimmed = path.trim();
-  if (/^[A-Za-z]:[\\\//]/.test(trimmed)) return 'windows';
+  if (/^[A-Za-z]:[\\/]/.test(trimmed)) return 'windows';
   return 'wsl2';
 }
 
