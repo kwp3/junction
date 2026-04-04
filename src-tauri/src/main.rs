@@ -4,15 +4,17 @@
 mod commands;
 mod defaults;
 
-// Learn more about Tauri commands at https://tauri.app/v2/guides/commands
-#[tauri::command]
-fn greet(name: &str) -> String {
-    format!("Hello, {}! You've been greeted from Rust!", name)
-}
-
 fn main() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![greet])
+        .invoke_handler(tauri::generate_handler![
+            commands::config::get_username,
+            commands::config::load_config,
+            commands::config::save_config,
+            commands::open::open_in_explorer,
+            commands::open::open_in_terminal,
+            commands::open::open_in_vscode,
+            defaults::get_defaults,
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
