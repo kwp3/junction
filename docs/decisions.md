@@ -45,7 +45,7 @@ ships an MSI/NSIS installer, so both workflows use Windows runners.
   it compiles the same release binary.
 - `release.yml` (tags `v*`): tests, then `tauri-apps/tauri-action` builds the
   installers and attaches them to a **draft** release. A human publishes it.
-  The tag should match `version` in `src-tauri/tauri.conf.json` (currently `0.1.0`).
+  The tag should match `version` in `src-tauri/tauri.conf.json` (currently `1.0.0`).
 No tag or release was created as part of this work.
 
 ### MIT license (pending Ken's confirmation)
@@ -82,7 +82,7 @@ release before any installer is built.
 release. If a release for the tag already exists and is published, it replaces
 the installers on the live release. Before any build work, `release.yml` now:
 1. Fails unless the tag is exactly `v` + `version` from
-   `src-tauri/tauri.conf.json` (so `v0.1.0` today), so installers are never
+   `src-tauri/tauri.conf.json` (so `v1.0.0` today), so installers are never
    labelled with a different version than the tag.
 2. Lists the repo's releases with `gh api` (the list endpoint includes drafts;
    the by-tag endpoint does not) and fails with a clear message if the tag's
@@ -111,3 +111,11 @@ This was broken on `main` too, but the README now tells people to run it.
 instead of silently moving to another port), `server.watch.ignored:
 ['**/src-tauri/**']` and `clearScreen: false` (keeps Rust errors visible), as
 in Tauri's own template. The `test` block is unchanged.
+
+### First release is v1.0.0
+First release is v1.0.0 (Ken, 2026-12-16). The version is 1.0.0 in `src-tauri/tauri.conf.json`,
+`src-tauri/Cargo.toml` and `package.json`, so the release tag check expects
+`v1.0.0` and the installers are named `junction_1.0.0_x64-setup.exe` and
+`junction_1.0.0_x64_en-US.msi`. The lockfiles were regenerated with
+`cargo update -p junction` and `npm version 1.0.0 --no-git-tag-version`; Cargo
+also moved `Cargo.lock` from format v3 to v4 (needs Rust 1.78+, CI uses stable).
