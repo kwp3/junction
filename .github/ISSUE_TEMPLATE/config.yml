@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Good first issue ideas
+    url: https://github.com/kwp3/junction/blob/main/docs/good-first-issues.md
+    about: Looking for something to work on? Start here.

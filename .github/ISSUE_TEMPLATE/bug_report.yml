@@ -1,0 +1,47 @@
+name: Bug report
+description: Something doesn't work the way it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Thanks for reporting! Please fill in as much as you can.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: input
+    id: shortcut
+    attributes:
+      label: Shortcut path and action
+      description: e.g. `~/dev/my-app` with "Open in VS Code"
+  - type: input
+    id: junction-version
+    attributes:
+      label: Junction version
+      placeholder: v0.1.0
+    validations:
+      required: true
+  - type: input
+    id: windows-version
+    attributes:
+      label: Windows version
+      placeholder: Windows 11 23H2
+    validations:
+      required: true
+  - type: input
+    id: wsl
+    attributes:
+      label: WSL distro and version
+      description: Output of `wsl -l -v`
+  - type: dropdown
+    id: terminal
+    attributes:
+      label: Is Windows Terminal installed?
+      options: ["Yes", "No", "Not sure"]
+  - type: textarea
+    id: extra
+    attributes:
+      label: Screenshots or anything else
