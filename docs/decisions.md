@@ -66,3 +66,39 @@ App behaviour, default shortcuts, config format and location
 found along the way (lowercase window title, `Cargo.toml` placeholders,
 racy env-var tests, unused scaffold files) are written up in
 `docs/good-first-issues.md` instead of being fixed here.
+
+## Review round 1 fixes
+
+### Release tests run as one command per step
+On `windows-latest` the default `run:` shell is `pwsh`, which fails a step only
+on the exit code of the *last* native command. The old combined
+`npm test` + `cargo test` step passed with all Vitest tests failing as long as
+`cargo test` passed. `release.yml` now has separate "Frontend tests (Vitest)"
+and "Rust tests" steps, the same as `ci.yml`, so either failure stops the
+release before any installer is built.
+
+### Release guard: never touch a published release
+`tauri-action@v0` only honours `releaseDraft: true` when it *creates* the
+release. If a release for the tag already exists and is published, it replaces
+the installers on the live release. Before any build work, `release.yml` now:
+1. Fails unless the tag is exactly `v` + `version` from
+   `src-tauri/tauri.conf.json` (so `v0.1.0` today), so installers are never
+   labelled with a different version than the tag.
+2. Lists the repo's releases with `gh api` (the list endpoint includes drafts;
+   the by-tag endpoint does not) and fails with a clear message if the tag's
+   release exists and is published. No release, or a draft, continues.
+   A failed `gh` call also fails the job rather than being treated as
+   "no release".
+Permissions stay at `contents: write` only. Known gap: if someone publishes the
+draft by hand while the job is building (a few minutes), the guard can't see it.
+To re-release, bump the version and push a new tag.
+
+### `npm run tauri dev` uses the standard Tauri Vite settings
+`tauri.conf.json` points `devUrl` at `http://localhost:1420`, but Vite served
+on its default 5173, so `tauri dev` waited forever. Vite also watched
+`src-tauri/target`, where Cargo's locked files crashed the watcher with `EBUSY`.
+This was broken on `main` too, but the README now tells people to run it.
+`vite.config.ts` now sets `server.port: 1420`, `strictPort: true` (fail loudly
+instead of silently moving to another port), `server.watch.ignored:
+['**/src-tauri/**']` and `clearScreen: false` (keeps Rust errors visible), as
+in Tauri's own template. The `test` block is unchanged.

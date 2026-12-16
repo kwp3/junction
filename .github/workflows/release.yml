@@ -18,6 +18,48 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # Fail fast, before any build work, if this run could touch a published
+      # release or ship installers with the wrong version number.
+      # See docs/decisions.md ("Release guard").
+      - name: Check tag matches app version
+        shell: pwsh
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          $version = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          if ($env:TAG -cne "v$version") {
+            Write-Host "::error::Tag '$env:TAG' does not match src-tauri/tauri.conf.json version '$version'. Push tag 'v$version' or bump the version first."
+            exit 1
+          }
+          Write-Host "Tag $env:TAG matches app version $version."
+
+      - name: Refuse to touch a published release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          # tauri-action ignores releaseDraft when a release for the tag already
+          # exists, and would replace the installers on a live release. Only
+          # continue if there is no release for this tag yet, or it is a draft.
+          # The list endpoint includes drafts (the by-tag endpoint does not).
+          $rows = gh api --paginate "repos/$env:REPO/releases?per_page=100" --jq '.[] | .tag_name + " " + (.draft | tostring)'
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "::error::Could not list releases for $env:REPO (gh exit $LASTEXITCODE)."
+            exit 1
+          }
+          $found = @($rows | Where-Object { ($_ -split ' ')[0] -ceq $env:TAG })
+          if ($found.Count -eq 0) {
+            Write-Host "No release for $env:TAG yet; a new draft will be created."
+            exit 0
+          }
+          if (@($found | Where-Object { ($_ -split ' ')[1] -ne 'true' }).Count -gt 0) {
+            Write-Host "::error::Release $env:TAG is already PUBLISHED. Refusing to rebuild or replace its installers. Bump the version and push a new tag, or unpublish (convert to draft) on GitHub first."
+            exit 1
+          }
+          Write-Host "Draft release for $env:TAG exists; its assets will be updated."
+
       - uses: actions/setup-node@v7
         with:
           node-version: 22
@@ -32,10 +74,14 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Run tests before shipping
-        run: |
-          npm test
-          cargo test --manifest-path src-tauri/Cargo.toml
+      # One command per step: on Windows the default shell (pwsh) only fails a
+      # step on the LAST command's exit code, so a multi-line block could let
+      # failing Vitest tests through. Mirrors ci.yml.
+      - name: Frontend tests (Vitest)
+        run: npm test
+
+      - name: Rust tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml
 
       - name: Build installers and create draft release
         uses: tauri-apps/tauri-action@v0
