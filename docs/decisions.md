@@ -1,0 +1,135 @@
+# Decisions
+
+Non-obvious choices and the reasons behind them. Newest first.
+
+## 2026-12-16: Launch-readiness pass (branch `traction/launch-ready`)
+
+### Stop tracking `node_modules`, without rewriting history
+`node_modules/` (3,885 files) had been committed before `.gitignore` existed.
+It is now removed from the index with `git rm -r --cached`; `.gitignore`
+already listed it. **History was not rewritten**, so clones still download
+the old blobs (repo is ~540 MB). Shrinking the repo needs a history rewrite
+(`git filter-repo --path node_modules --invert-paths` + force-push), which
+breaks existing forks and clones. That is Ken's call and is deliberately
+out of scope here.
+
+### Resync `package-lock.json` to `package.json` (package.json wins)
+On `main`, `npm ci` failed on a fresh clone: the lockfile (and the committed
+`node_modules`) held React 19, Vite 8, Vitest 4, TypeScript 6, while
+`package.json` declares `react ^18.2`, `vite ^5`, `vitest ^3.1`, `typescript ^5`.
+We regenerated the lockfile from `package.json` instead of bumping
+`package.json`, because:
+- `package.json` is the declared contract, and plain `npm install` on a fresh
+  clone already resolves to these versions, so this is what new contributors were getting anyway.
+- Bumping to React 19 / Vite 8 is a major upgrade that deserves its own PR.
+All 23 Vitest tests and the 8 Rust tests pass on the resynced versions, and the
+built app was launched and checked (see `docs/screenshot.png`).
+
+**Known trade-off (open for Dev Lead/Ken):** `npm audit` reports 0 vulnerabilities in
+runtime dependencies (`--omit=dev`), but 5 in dev tooling (3 critical, 2 moderate)
+in Vite 5 / Vitest 3 / esbuild. They affect the dev server and test runner, not the
+shipped installer. The only fixes are major upgrades (Vite 8, Vitest 5), which we're leaving
+to a separate PR. Non-breaking fixes (`npm audit fix`: nanoid, postcss, source-map-js) were applied.
+
+### Add `@tauri-apps/cli` as a devDependency
+`npm run tauri` maps to `tauri`, but no CLI was installed (neither npm nor
+`cargo tauri`), so the README's `npm run tauri build` could not work on a
+fresh machine. Added `@tauri-apps/cli@^2`. This is build tooling only; the app's
+runtime dependencies are unchanged.
+
+### CI and releases run on `windows-latest`
+The app is Windows-only (it spawns `explorer.exe`, `wt.exe`, `wsl`, `code`) and
+ships an MSI/NSIS installer, so both workflows use Windows runners.
+- `ci.yml` (PRs + pushes to `main`): `npm ci` → Vitest → `cargo test` →
+  `tauri build --no-bundle`. Installer packaging is skipped on PRs for speed;
+  it compiles the same release binary.
+- `release.yml` (tags `v*`): tests, then `tauri-apps/tauri-action` builds the
+  installers and attaches them to a **draft** release. A human publishes it.
+  The tag should match `version` in `src-tauri/tauri.conf.json` (currently `1.0.0`).
+No tag or release was created as part of this work.
+
+### MIT license (pending Ken's confirmation)
+MIT is the most common license for developer tools and the one contributors
+expect; it maximizes forks and reuse. Placeholder until Ken confirms.
+
+### Screenshot from the real app with seeded demo data
+`scripts/screenshot.ps1` launches the real release build with `APPDATA`
+pointed at a temp folder containing `scripts/demo-config.json`. The app's
+`config_path()` already reads `%APPDATA%`, so no app code changed and the
+user's real `%APPDATA%\Junction\config.json` is never read or written. It
+captures with `PrintWindow(PW_RENDERFULLCONTENT)` so other windows can't cover
+the shot. Demo data uses a fictional `demo` user so no real usernames leak.
+
+### Things intentionally *not* changed
+App behaviour, default shortcuts, config format and location
+(`%APPDATA%\Junction\config.json`), and all existing tests. Cosmetic issues
+found along the way (lowercase window title, `Cargo.toml` placeholders,
+racy env-var tests, unused scaffold files) are written up in
+`docs/good-first-issues.md` instead of being fixed here.
+
+## Review round 1 fixes
+
+### Release tests run as one command per step
+On `windows-latest` the default `run:` shell is `pwsh`, which fails a step only
+on the exit code of the *last* native command. The old combined
+`npm test` + `cargo test` step passed with all Vitest tests failing as long as
+`cargo test` passed. `release.yml` now has separate "Frontend tests (Vitest)"
+and "Rust tests" steps, the same as `ci.yml`, so either failure stops the
+release before any installer is built.
+
+### Release guard: never touch a published release
+`tauri-action@v0` only honours `releaseDraft: true` when it *creates* the
+release. If a release for the tag already exists and is published, it replaces
+the installers on the live release. Before any build work, `release.yml` now:
+1. Fails unless the tag is exactly `v` + `version` from
+   `src-tauri/tauri.conf.json` (so `v1.0.0` today), so installers are never
+   labelled with a different version than the tag.
+2. Lists the repo's releases with `gh api` (the list endpoint includes drafts;
+   the by-tag endpoint does not) and fails with a clear message if the tag's
+   release exists and is published. No release, or a draft, continues.
+   A failed `gh` call also fails the job rather than being treated as
+   "no release".
+Permissions stay at `contents: write` only.
+
+### Immutable releases are enabled on the repo
+The guard can't see a draft that someone publishes by hand while the job is
+still building. Review round 2 reproduced this: a rerun of `tauri-action`
+deleted an installer and re-uploaded it onto the now-published release. No
+workflow check can fully close that gap. The repo therefore has GitHub's
+**immutable releases** setting enabled (Ken approved this on 2026-12-16). Once a
+release is published, its assets and tag can't change, so a late upload fails
+instead of replacing live installers. Drafts are still mutable, so the normal
+build-to-draft flow is unaffected. To re-release, bump the version and push a
+new tag. Also publish a draft only after its release run has finished.
+
+### `npm run tauri dev` uses the standard Tauri Vite settings
+`tauri.conf.json` points `devUrl` at `http://localhost:1420`, but Vite served
+on its default 5173, so `tauri dev` waited forever. Vite also watched
+`src-tauri/target`, where Cargo's locked files crashed the watcher with `EBUSY`.
+This was broken on `main` too, but the README now tells people to run it.
+`vite.config.ts` now sets `server.port: 1420`, `strictPort: true` (fail loudly
+instead of silently moving to another port), `server.watch.ignored:
+['**/src-tauri/**']` and `clearScreen: false` (keeps Rust errors visible), as
+in Tauri's own template. The `test` block is unchanged.
+
+### First release is v1.0.0
+First release is v1.0.0 (Ken, 2026-12-16). The version is 1.0.0 in `src-tauri/tauri.conf.json`,
+`src-tauri/Cargo.toml` and `package.json`, so the release tag check expects
+`v1.0.0` and the installers are named `junction_1.0.0_x64-setup.exe` and
+`junction_1.0.0_x64_en-US.msi`. The lockfiles were regenerated with
+`cargo update -p junction` and `npm version 1.0.0 --no-git-tag-version`; Cargo
+also moved `Cargo.lock` from format v3 to v4 (needs Rust 1.78+, CI uses stable).
+
+### PR CI skips installer packaging
+PR CI runs the equivalent of `scripts/verify.ps1 -NoBundle` (tests plus
+`tauri build --no-bundle`), not the full verify. Bundling the MSI and NSIS
+installers on every PR adds minutes for little signal: packaging rarely breaks
+from app changes, and `release.yml` builds both installers on every `v*` tag
+anyway (the full local verify builds them too). The README and CLAUDE.md say
+this rather than claiming CI runs the same steps as the default verify.
+
+### `scripts/screenshot.ps1` always removes its temp APPDATA
+The temp folder with the seeded demo config is created, and the app launched,
+inside the `try` whose `finally` deletes it. Previously
+`Process.Start` ran before the `try`, so a failed launch (e.g. `-Exe`
+pointing at an invalid executable) left a temp copy of the seed config behind.
