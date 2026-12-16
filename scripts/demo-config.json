@@ -1,0 +1,12 @@
+{
+  "shortcuts": [
+    { "id": "demo-projects", "name": "Projects", "path": "C:\\Users\\demo\\Projects", "action": "vscode", "osTag": "windows" },
+    { "id": "demo-downloads", "name": "Downloads", "path": "C:\\Users\\demo\\Downloads", "action": "explorer", "osTag": "windows" },
+    { "id": "demo-screenshots", "name": "Screenshots", "path": "C:\\Users\\demo\\Pictures\\Screenshots", "action": "explorer", "osTag": "windows" },
+    { "id": "demo-wsl-home", "name": "Home", "path": "~", "action": "terminal", "osTag": "wsl2" },
+    { "id": "demo-wsl-api", "name": "api-server", "path": "~/dev/api-server", "action": "vscode", "osTag": "wsl2" },
+    { "id": "demo-wsl-web", "name": "web-app", "path": "~/dev/web-app", "action": "terminal", "osTag": "wsl2" },
+    { "id": "demo-wsl-dotfiles", "name": "dotfiles", "path": "~/.config", "action": "vscode", "osTag": "wsl2" },
+    { "id": "demo-wsl-mnt", "name": "Windows from WSL", "path": "/mnt/c/Users/demo", "action": "clipboard", "osTag": "wsl2" }
+  ]
+}
