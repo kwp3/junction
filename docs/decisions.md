@@ -89,9 +89,18 @@ the installers on the live release. Before any build work, `release.yml` now:
    release exists and is published. No release, or a draft, continues.
    A failed `gh` call also fails the job rather than being treated as
    "no release".
-Permissions stay at `contents: write` only. Known gap: if someone publishes the
-draft by hand while the job is building (a few minutes), the guard can't see it.
-To re-release, bump the version and push a new tag.
+Permissions stay at `contents: write` only.
+
+### Immutable releases are enabled on the repo
+The guard can't see a draft that someone publishes by hand while the job is
+still building. Review round 2 reproduced this: a rerun of `tauri-action`
+deleted an installer and re-uploaded it onto the now-published release. No
+workflow check can fully close that gap. The repo therefore has GitHub's
+**immutable releases** setting enabled (Ken approved this on 2026-12-16). Once a
+release is published, its assets and tag can't change, so a late upload fails
+instead of replacing live installers. Drafts are still mutable, so the normal
+build-to-draft flow is unaffected. To re-release, bump the version and push a
+new tag. Also publish a draft only after its release run has finished.
 
 ### `npm run tauri dev` uses the standard Tauri Vite settings
 `tauri.conf.json` points `devUrl` at `http://localhost:1420`, but Vite served
