@@ -16,3 +16,9 @@ src-tauri/gen/
 # OS
 .DS_Store
 Thumbs.db
+
+# Tooling caches and logs
+coverage/
+.vite/
+*.log
+
