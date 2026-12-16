@@ -25,6 +25,12 @@ We regenerated the lockfile from `package.json` instead of bumping
 All 23 Vitest tests and the 8 Rust tests pass on the resynced versions, and the
 built app was launched and checked (see `docs/screenshot.png`).
 
+**Known trade-off (open for Dev Lead/Ken):** `npm audit` reports 0 vulnerabilities in
+runtime dependencies (`--omit=dev`), but 5 in dev tooling (3 critical, 2 moderate)
+in Vite 5 / Vitest 3 / esbuild. They affect the dev server and test runner, not the
+shipped installer. The only fixes are major upgrades (Vite 8, Vitest 5), which we're leaving
+to a separate PR. Non-breaking fixes (`npm audit fix`: nanoid, postcss, source-map-js) were applied.
+
 ### Add `@tauri-apps/cli` as a devDependency
 `npm run tauri` maps to `tauri`, but no CLI was installed (neither npm nor
 `cargo tauri`), so the README's `npm run tauri build` could not work on a
