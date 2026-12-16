@@ -81,7 +81,10 @@ powershell -ExecutionPolicy Bypass -File scripts/verify.ps1
 This runs a clean `npm ci`, the frontend tests (Vitest), the Rust tests
 (`cargo test`), and a full `npm run tauri build`, and stops at the first
 failure. Add `-NoBundle` to skip installer packaging or `-SkipInstall` to reuse
-your `node_modules`. CI runs the same steps on every pull request.
+your `node_modules`. CI on every pull request runs the equivalent of
+`scripts/verify.ps1 -NoBundle` (tests and an app build, no installers). The
+installers are built by the full local verify and by the release workflow on
+`v*` tags.
 
 To regenerate the README screenshot from a real build with demo data (your own
 config is never touched): `powershell -ExecutionPolicy Bypass -File scripts/screenshot.ps1`.

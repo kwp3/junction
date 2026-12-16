@@ -51,15 +51,20 @@ public static class JxWin {
 [JxWin]::SetProcessDPIAware() | Out-Null
 
 $tempAppData = Join-Path ([IO.Path]::GetTempPath()) ("junction-demo-" + [guid]::NewGuid().ToString('N'))
-New-Item -ItemType Directory -Path (Join-Path $tempAppData 'Junction') -Force | Out-Null
-Copy-Item $Config (Join-Path $tempAppData 'Junction\config.json')
+$proc = $null
 
-$psi = New-Object Diagnostics.ProcessStartInfo $Exe
-$psi.UseShellExecute = $false
-$psi.EnvironmentVariables['APPDATA'] = $tempAppData
-$proc = [Diagnostics.Process]::Start($psi)
-
+# Everything from creating the temp folder onwards sits inside try/finally, so the
+# temp copy of the seed config is removed even if the copy or the launch fails
+# (e.g. -Exe points at a file that is not a valid executable).
 try {
+  New-Item -ItemType Directory -Path (Join-Path $tempAppData 'Junction') -Force | Out-Null
+  Copy-Item $Config (Join-Path $tempAppData 'Junction\config.json')
+
+  $psi = New-Object Diagnostics.ProcessStartInfo $Exe
+  $psi.UseShellExecute = $false
+  $psi.EnvironmentVariables['APPDATA'] = $tempAppData
+  $proc = [Diagnostics.Process]::Start($psi)
+
   $deadline = (Get-Date).AddSeconds(30)
   do { Start-Sleep -Milliseconds 300; $proc.Refresh() } while ($proc.MainWindowHandle -eq [IntPtr]::Zero -and (Get-Date) -lt $deadline)
   $h = $proc.MainWindowHandle
@@ -96,6 +101,6 @@ try {
   $bmp.Dispose()
   Write-Host "Saved $Out (${w}x${ht})"
 } finally {
-  if (-not $proc.HasExited) { $proc.Kill() }
+  if ($proc -and -not $proc.HasExited) { $proc.Kill(); $proc.WaitForExit(5000) | Out-Null }
   Remove-Item -Recurse -Force $tempAppData -ErrorAction SilentlyContinue
 }

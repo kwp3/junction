@@ -20,7 +20,7 @@ powershell -ExecutionPolicy Bypass -File scripts/verify.ps1            # full: n
 powershell -ExecutionPolicy Bypass -File scripts/verify.ps1 -NoBundle  # same as CI on PRs (skips installers)
 ```
 
-The script exits non-zero at the first failing step. CI (`.github/workflows/ci.yml`) runs the same steps.
+The script exits non-zero at the first failing step. PR CI (`.github/workflows/ci.yml`) runs the equivalent of `-NoBundle`; installers are built only by the full verify and by `.github/workflows/release.yml` on `v*` tags.
 
 ## Screenshot / demo data
 

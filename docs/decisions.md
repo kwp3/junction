@@ -119,3 +119,16 @@ First release is v1.0.0 (Ken, 2026-12-16). The version is 1.0.0 in `src-tauri/ta
 `junction_1.0.0_x64_en-US.msi`. The lockfiles were regenerated with
 `cargo update -p junction` and `npm version 1.0.0 --no-git-tag-version`; Cargo
 also moved `Cargo.lock` from format v3 to v4 (needs Rust 1.78+, CI uses stable).
+### PR CI skips installer packaging
+PR CI runs the equivalent of `scripts/verify.ps1 -NoBundle` (tests plus
+`tauri build --no-bundle`), not the full verify. Bundling the MSI and NSIS
+installers on every PR adds minutes for little signal: packaging rarely breaks
+from app changes, and `release.yml` builds both installers on every `v*` tag
+anyway (the full local verify builds them too). The README and CLAUDE.md say
+this rather than claiming CI runs the same steps as the default verify.
+
+### `scripts/screenshot.ps1` always removes its temp APPDATA
+The temp folder with the seeded demo config is created, and the app launched,
+inside the `try` whose `finally` deletes it. Previously
+`Process.Start` ran before the `try`, so a failed launch (e.g. `-Exe`
+pointing at an invalid executable) left a temp copy of the seed config behind.
