@@ -33,6 +33,12 @@ tag once v1.0.1 is published, if GitHub allows removing an immutable release.
 Until then, `git clone --no-tags` gives the small download. Any winget listing
 should point at v1.0.1.
 
+## 2026-12-17: Vite 5 -> 6.4.6 and Vitest 3 -> 4.1.12 (dev-only Dependabot alerts)
+
+- Clears the dev-tool alerts: vite (#66-68, #71-76), vitest/@vitest/mocker (#32, #34, #53), tinypool (#69, #70, Vitest 4 no longer uses it) and esbuild (#65, now 0.25.12 via Vite 6). None of these ship in the installer.
+- Smallest upgrade that works: Vitest 4 accepts Vite 6, so we stay on Vite 6 rather than 7/8. @vitejs/plugin-react 4.x already supports Vite 6, so it is unchanged.
+- No config or test changes were needed: vite.config.ts (port 1420, strictPort, src-tauri watch ignore, jsdom test setup) works as is on both majors.
+
 ## 2026-12-16: Launch-readiness pass (branch `traction/launch-ready`)
 
 ### Stop tracking `node_modules`
