@@ -2,6 +2,14 @@
 
 Non-obvious choices and the reasons behind them. Newest first.
 
+## 2026-12-17: Dependency security updates for v1.0.1 (Dependabot #5, #30, #63, #78)
+
+- **tauri 2.10.3 -> 2.11.6** (alert #5 needs >= 2.11.1). 2.11.6 is the last patch of the 2.11 line and keeps the 1.77.2 MSRV; 2.12+ raises it to 1.90/1.92 and is a bigger jump than this release needs.
+- **The tauri crate family is pinned in Cargo.lock to the set tauri 2.11.6 shipped with:** tauri-runtime 2.11.3, tauri-runtime-wry 2.11.4, tauri-utils 2.9.3, tauri-macros/tauri-codegen/tauri-build 2.6.3. Why: tauri's caret requirements let a plain `cargo update -p tauri` pull tauri-runtime 2.12.x, which does not compile against tauri 2.11.x (27 type errors, e.g. `Monitor: From<Vec<Monitor>>`). If you update tauri, move the whole family together (or go to the latest tauri, whose family resolves consistently).
+- **@tauri-apps/api ^2 -> ~2.11.1.** `tauri build` refuses mismatched minors ("Found version mismatched Tauri packages ... tauri (v2.11.6) : @tauri-apps/api (v2.10.1)"). The tilde keeps a fresh install on the same minor as the crate.
+- **cookie 0.18.1 -> 0.18.4, serde_with 3.18.0 -> 3.25.0** via `cargo update -p`.
+- **rand is gone from the lockfile entirely** (both 0.8.5 and the build-time 0.7.3): the newer tauri-utils/phf no longer depend on it.
+- Cargo.toml is unchanged; the app version stays 1.0.1.
 ## 2026-12-17: History rewrite and v1.0.1
 
 ### History rewritten to drop `node_modules` and `src-tauri/target`
