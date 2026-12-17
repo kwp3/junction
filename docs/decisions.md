@@ -2,16 +2,44 @@
 
 Non-obvious choices and the reasons behind them. Newest first.
 
+## 2026-12-17: Dependency security updates for v1.0.1 (Dependabot #5, #30, #63, #78)
+
+- **tauri 2.10.3 -> 2.11.6** (alert #5 needs >= 2.11.1). 2.11.6 is the last patch of the 2.11 line and keeps the 1.77.2 MSRV; 2.12+ raises it to 1.90/1.92 and is a bigger jump than this release needs.
+- **The tauri crate family is pinned in Cargo.lock to the set tauri 2.11.6 shipped with:** tauri-runtime 2.11.3, tauri-runtime-wry 2.11.4, tauri-utils 2.9.3, tauri-macros/tauri-codegen/tauri-build 2.6.3. Why: tauri's caret requirements let a plain `cargo update -p tauri` pull tauri-runtime 2.12.x, which does not compile against tauri 2.11.x (27 type errors, e.g. `Monitor: From<Vec<Monitor>>`). If you update tauri, move the whole family together (or go to the latest tauri, whose family resolves consistently).
+- **@tauri-apps/api ^2 -> ~2.11.1.** `tauri build` refuses mismatched minors ("Found version mismatched Tauri packages ... tauri (v2.11.6) : @tauri-apps/api (v2.10.1)"). The tilde keeps a fresh install on the same minor as the crate.
+- **cookie 0.18.1 -> 0.18.4, serde_with 3.18.0 -> 3.25.0** via `cargo update -p`.
+- **rand is gone from the lockfile entirely** (both 0.8.5 and the build-time 0.7.3): the newer tauri-utils/phf no longer depend on it.
+- Cargo.toml is unchanged; the app version stays 1.0.1.
+## 2026-12-17: History rewrite and v1.0.1
+
+### History rewritten to drop `node_modules` and `src-tauri/target`
+Clones were ~540 MB because `node_modules/` and Rust build output
+(`src-tauri/target/`) had been committed early on. Ken approved a rewrite on
+2026-12-17. `git filter-repo` removed both paths from every commit and `main`
+was force-pushed from `f4da24a` to `85ef62b`. The tree at the tip is
+byte-identical, and each of the 22 commits matches its original apart from
+those two paths. A clone without tags is now ~270 KB. A full backup of the old
+history is at `C:\Users\ken\backups\junction-pre-rewrite-20261217.git` on
+Ken's PC. Clones made before the rewrite are invalid; clone again.
+
+### v1.0.0 keeps the old history, so we ship v1.0.1
+v1.0.0 was published with immutable releases enabled, so GitHub will not move
+its tag. The tag still points at the pre-rewrite history, and a normal
+`git clone` fetches all tags, so it still downloads ~543 MB. We therefore
+release v1.0.1 from the rewritten `main` (no code changes, only the version
+bump in `package.json`, `package-lock.json`, `src-tauri/tauri.conf.json`,
+`src-tauri/Cargo.toml` and `src-tauri/Cargo.lock`) and retire v1.0.0 and its
+tag once v1.0.1 is published, if GitHub allows removing an immutable release.
+Until then, `git clone --no-tags` gives the small download. Any winget listing
+should point at v1.0.1.
+
 ## 2026-12-16: Launch-readiness pass (branch `traction/launch-ready`)
 
-### Stop tracking `node_modules`, without rewriting history
+### Stop tracking `node_modules`
 `node_modules/` (3,885 files) had been committed before `.gitignore` existed.
 It is now removed from the index with `git rm -r --cached`; `.gitignore`
-already listed it. **History was not rewritten**, so clones still download
-the old blobs (repo is ~540 MB). Shrinking the repo needs a history rewrite
-(`git filter-repo --path node_modules --invert-paths` + force-push), which
-breaks existing forks and clones. That is Ken's call and is deliberately
-out of scope here.
+already listed it. History was rewritten later to drop the old blobs; see
+"2026-12-17: History rewrite and v1.0.1" above.
 
 ### Resync `package-lock.json` to `package.json` (package.json wins)
 On `main`, `npm ci` failed on a fresh clone: the lockfile (and the committed
@@ -45,7 +73,7 @@ ships an MSI/NSIS installer, so both workflows use Windows runners.
   it compiles the same release binary.
 - `release.yml` (tags `v*`): tests, then `tauri-apps/tauri-action` builds the
   installers and attaches them to a **draft** release. A human publishes it.
-  The tag should match `version` in `src-tauri/tauri.conf.json` (currently `1.0.0`).
+  The tag should match `version` in `src-tauri/tauri.conf.json` (currently `1.0.1`).
 No tag or release was created as part of this work.
 
 ### MIT license (pending Ken's confirmation)
@@ -82,7 +110,7 @@ release before any installer is built.
 release. If a release for the tag already exists and is published, it replaces
 the installers on the live release. Before any build work, `release.yml` now:
 1. Fails unless the tag is exactly `v` + `version` from
-   `src-tauri/tauri.conf.json` (so `v1.0.0` today), so installers are never
+   `src-tauri/tauri.conf.json` (so `v1.0.1` today), so installers are never
    labelled with a different version than the tag.
 2. Lists the repo's releases with `gh api` (the list endpoint includes drafts;
    the by-tag endpoint does not) and fails with a clear message if the tag's
