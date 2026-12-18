@@ -7,16 +7,25 @@ on:
     tags:
       - 'v*'
 
+# Read-only by default. Only the job that creates the draft release gets write
+# access. See docs/decisions.md ("Release workflow hardening").
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   windows-installer:
     name: Build Windows installer
     runs-on: windows-latest
+    permissions:
+      contents: write # tauri-action creates the draft release and uploads installers
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v7
+      # Actions are pinned to full commit SHAs; the comment names the tag (or
+      # branch) the SHA came from. Dependabot (.github/dependabot.yml) keeps them current.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (v7)
+        with:
+          # Don't leave the token in .git/config for npm/cargo build scripts.
+          persist-credentials: false
 
       # Fail fast, before any build work, if this run could touch a published
       # release or ship installers with the wrong version number.
@@ -60,14 +69,18 @@ jobs:
           }
           Write-Host "Draft release for $env:TAG exists; its assets will be updated."
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0 (v7)
         with:
           node-version: 22
           cache: npm
 
-      - uses: dtolnay/rust-toolchain@stable
+      # rust-toolchain reads the toolchain from the ref name, so a SHA pin needs
+      # it spelled out.
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch, 2026-12-17
+        with:
+          toolchain: stable
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3 (v2)
         with:
           workspaces: src-tauri
 
@@ -84,7 +97,7 @@ jobs:
         run: cargo test --manifest-path src-tauri/Cargo.toml
 
       - name: Build installers and create draft release
-        uses: tauri-apps/tauri-action@v0
+        uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0.6.2 (v0)
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
