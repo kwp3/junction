@@ -147,22 +147,36 @@ pub(crate) fn validate_terminal_target(path: &str) -> Result<TargetPath, String>
 
 /// Makes a path safe to pass through Windows Terminal's command line.
 ///
-/// - wt.exe starts a new command at every `;` not preceded by `\`, even inside
-///   a single argument, and then turns every `\;` back into `;`. Putting a `\`
-///   before every `;` keeps the path in one piece and restores it exactly
-///   (`a;b` -> `a\;b` -> `a;b`, and `a\;b` -> `a\\;b` -> `a\;b`).
-/// - wt.exe re-joins the command for the new tab and wraps arguments that
-///   contain a space in quotes without escaping, so a trailing `\` would
-///   escape the closing quote. Trailing separators are dropped in that case
-///   (`C:\My Dir\` and `C:\My Dir` are the same folder).
+/// wt.exe starts a new command at every `;` not preceded by `\`, even inside a
+/// single argument, and then turns every `\;` back into `;`. Putting a `\`
+/// before every `;` keeps the path in one piece and restores it exactly
+/// (`a;b` -> `a\;b` -> `a;b`, and `a\;b` -> `a\\;b` -> `a\;b`).
+///
+/// Nothing else changes, including trailing backslashes: wt.exe re-joins the
+/// new tab's command by wrapping an argument that contains a space in plain
+/// quotes, which is exactly what [`quote_for_wsl`] does, and wsl.exe treats
+/// backslashes literally. So `wsl.exe` receives the path unchanged. (In a
+/// Linux path a trailing `\` is part of the folder name; in a Windows path
+/// wsl.exe accepts it as a separator, including drive roots like `C:\`.)
 pub(crate) fn escape_for_wt(path: &str) -> String {
-    let mut p = path;
-    if p.contains(' ') {
-        while p.len() > 1 && (p.ends_with('\\') || p.ends_with('/')) {
-            p = &p[..p.len() - 1];
-        }
+    path.replace(';', "\\;")
+}
+
+/// Quotes one argument the way wsl.exe reads its own command line.
+///
+/// wsl.exe does not use the C runtime's rules: an argument either runs to the
+/// next space or tab, or starts with `"` and runs to the next `"`, and
+/// backslashes are always literal (microsoft/WSL
+/// `src/windows/common/helpers.cpp`, `ParseArgument`). Rust's standard
+/// quoting doubles backslashes before a closing quote, so wsl.exe would see
+/// `space back\\` instead of `space back\` and fail to change directory.
+/// Paths containing `"` are refused by validation, so plain quotes are safe.
+pub(crate) fn quote_for_wsl(arg: &str) -> String {
+    if arg.contains(' ') || arg.contains('\t') {
+        format!("\"{}\"", arg)
+    } else {
+        arg.to_string()
     }
-    p.replace(';', "\\;")
 }
 
 /// Arguments for `wt.exe`: a new tab running `wsl --cd <path>`.
@@ -178,6 +192,12 @@ pub(crate) fn wt_args(target: &TargetPath) -> Vec<String> {
 /// started directly, without a shell, so the path needs no escaping.
 pub(crate) fn wsl_args(target: &TargetPath) -> Vec<String> {
     vec!["--cd".to_string(), target.as_str().to_string()]
+}
+
+/// The same arguments as [`wsl_args`], quoted for wsl.exe's own parser and
+/// ready to be written to its command line verbatim (`raw_arg`).
+pub(crate) fn wsl_raw_args(target: &TargetPath) -> Vec<String> {
+    wsl_args(target).iter().map(|a| quote_for_wsl(a)).collect()
 }
 
 #[tauri::command]
@@ -199,6 +219,14 @@ pub fn open_in_terminal(path: String) -> Result<(), String> {
         Ok(_) => Ok(()),
         Err(_) => {
             let mut wsl = Command::new("wsl.exe");
+            // wsl.exe parses its command line itself (see quote_for_wsl), so
+            // the arguments are written verbatim instead of with Rust's
+            // C-runtime quoting.
+            #[cfg(windows)]
+            for arg in wsl_raw_args(&target) {
+                wsl.raw_arg(arg);
+            }
+            #[cfg(not(windows))]
             wsl.args(wsl_args(&target));
             #[cfg(windows)]
             wsl.creation_flags(CREATE_NEW_CONSOLE);
@@ -325,11 +353,62 @@ mod path_tests {
     }
 
     #[test]
-    fn wt_escape_drops_trailing_separator_only_when_wt_will_quote() {
-        assert_eq!(escape_for_wt(r"C:\My Dir\"), r"C:\My Dir");
-        assert_eq!(escape_for_wt("/home/me/my dir/"), "/home/me/my dir");
+    fn wt_escape_keeps_trailing_separators() {
+        // wsl.exe reads backslashes literally, so nothing needs to be dropped.
+        assert_eq!(escape_for_wt(r"C:\My Dir\"), r"C:\My Dir\");
+        assert_eq!(escape_for_wt("/home/me/my dir/"), "/home/me/my dir/");
         assert_eq!(escape_for_wt(r"C:\NoSpace\"), r"C:\NoSpace\");
         assert_eq!(escape_for_wt(r"C:\"), r"C:\");
+    }
+
+    #[test]
+    fn linux_trailing_backslash_reaches_wsl_exactly_on_both_routes() {
+        // A Linux folder named `space back\` next to a sibling `space back`.
+        let p = r"/home/me/space back\";
+        let t = validate_terminal_target(p).unwrap();
+        assert_eq!(t, TargetPath::Linux(p.to_string()));
+        // wt route: wt.exe gets the exact path. It re-joins it as
+        // `"/home/me/space back\"`, which wsl.exe reads back as `p`.
+        assert_eq!(wt_args(&t), vec!["wsl", "--cd", p]);
+        // Fallback route: written verbatim in wsl.exe's quoting, with no
+        // doubled backslash before the closing quote.
+        assert_eq!(wsl_raw_args(&t), vec!["--cd", "\"/home/me/space back\\\""]);
+        // Without a space neither route quotes, and the backslash stays.
+        let t = validate_terminal_target(r"/home/me/nospace\").unwrap();
+        assert_eq!(wt_args(&t), vec!["wsl", "--cd", r"/home/me/nospace\"]);
+        assert_eq!(wsl_raw_args(&t), vec!["--cd", r"/home/me/nospace\"]);
+        // Several trailing backslashes are kept as they are.
+        let t = validate_terminal_target(r"/home/me/two \\").unwrap();
+        assert_eq!(wt_args(&t), vec!["wsl", "--cd", r"/home/me/two \\"]);
+        assert_eq!(wsl_raw_args(&t), vec!["--cd", "\"/home/me/two \\\\\""]);
+    }
+
+    #[test]
+    fn windows_trailing_separator_and_drive_root_are_kept_on_both_routes() {
+        let tmp = TempDir::new("trail");
+        let dir = tmp.child_dir("My Dir");
+        let with_sep = format!("{}\\", dir);
+        let t = validate_terminal_target(&with_sep).unwrap();
+        assert_eq!(wt_args(&t), vec!["wsl", "--cd", with_sep.as_str()]);
+        assert_eq!(
+            wsl_raw_args(&t),
+            vec!["--cd".to_string(), format!("\"{}\"", with_sep)]
+        );
+        let root = r"C:\";
+        let t = validate_terminal_target(root).unwrap();
+        assert_eq!(wt_args(&t), vec!["wsl", "--cd", root]);
+        assert_eq!(wsl_raw_args(&t), vec!["--cd", root]);
+        assert_eq!(validate_windows_target(root, "Explorer"), Ok(root.to_string()));
+    }
+
+    #[test]
+    fn wsl_quoting_matches_wsl_exe_parser() {
+        assert_eq!(quote_for_wsl("--cd"), "--cd");
+        assert_eq!(quote_for_wsl(r"C:\R&D"), r"C:\R&D");
+        assert_eq!(quote_for_wsl("/home/me/a;b"), "/home/me/a;b");
+        assert_eq!(quote_for_wsl("/home/me/a b"), "\"/home/me/a b\"");
+        // Backslashes are never doubled or escaped.
+        assert_eq!(quote_for_wsl(r"/x/a b\c\"), "\"/x/a b\\c\\\"");
     }
 
     #[test]
