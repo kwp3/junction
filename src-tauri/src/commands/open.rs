@@ -226,10 +226,11 @@ pub(crate) fn validate_terminal_target(path: &str) -> Result<TargetPath, String>
 ///
 /// Only a positive answer is used: a missing path, a folder, a mount that isn't
 /// a Windows drive and anything Windows can't read still go to wsl.exe as
-/// before. Paths with a `\` are skipped, because in Linux that's part of a
-/// file name, not a separator, so the Windows check would look elsewhere.
+/// before. The check runs only when Windows and WSL must look up the same
+/// thing (see [`windows_and_wsl_read_mnt_path_alike`]); otherwise the path
+/// goes to WSL unchecked.
 fn mnt_path_is_a_windows_file(path: &str) -> bool {
-    if path.contains('\\') {
+    if !windows_and_wsl_read_mnt_path_alike(path) {
         return false;
     }
     match mnt_to_windows(path) {
@@ -238,6 +239,32 @@ fn mnt_path_is_a_windows_file(path: &str) -> bool {
     }
 }
 
+/// True when every component of a `/mnt/...` path means the same name to
+/// Windows (Win32 path rules) as to WSL (Linux rules on the drvfs mount), so a
+/// Windows lookup finds the same thing `wsl.exe --cd` would.
+///
+/// Win32 rewrites some path text before it touches the disk; Linux doesn't:
+/// - `..` is resolved as text by Windows, but after following symlinks and
+///   junctions by Linux (`alias/../x` can be two different places).
+/// - Trailing dots and spaces are stripped by Windows (`notes.txt.` becomes
+///   `notes.txt`), while in WSL they are part of a real name.
+/// - `:` selects an NTFS stream in Windows (`notes.txt::$DATA` is the file),
+///   but is an ordinary character in WSL, as are `* ? < > |`. drvfs stores
+///   those as private-use characters U+F000-U+F0FF, so those are skipped too.
+/// - `\` is a separator in Windows but part of a name in Linux.
+///
+/// A single `.` and 8.3 short names (`PROGRA~1`) resolve the same way in both,
+/// so they're still checked.
+fn windows_and_wsl_read_mnt_path_alike(path: &str) -> bool {
+    path.split('/').all(|part| {
+        part != ".."
+            && (part == "." || !(part.ends_with('.') || part.ends_with(' ')))
+            && !part.chars().any(|c| {
+                matches!(c, '\\' | ':' | '*' | '?' | '<' | '>' | '|' | '"')
+                    || ('\u{F000}'..='\u{F0FF}').contains(&c)
+            })
+    })
+}
 /// Makes a path safe to pass through Windows Terminal's command line.
 ///
 /// wt.exe starts a new command at every `;` not preceded by `\`, even inside a
@@ -896,6 +923,38 @@ mod path_tests {
         );
         for p in ["~", "/home/me/notes.txt", "/mnt/wsl"] {
             assert_eq!(validate_terminal_target(p), Ok(TargetPath::Linux(p.to_string())));
+        }
+    }
+
+    #[test]
+    fn terminal_skips_the_mnt_file_check_where_windows_and_wsl_disagree() {
+        // Windows resolves `..` as text, WSL after following symlinks and
+        // junctions: `alias/../notes.txt` can be a folder in WSL while Windows
+        // looks at the unrelated file ROOT\notes.txt. Same for trailing dots
+        // and spaces (stripped by Windows) and `:` (an NTFS stream in Windows).
+        let tmp = TempDir::new("mntdotdot");
+        tmp.child_dir("sub");
+        let file = tmp.child_file("notes.txt");
+        let to_mnt = |p: &str| {
+            format!("/mnt/{}/{}", p[..1].to_ascii_lowercase(), p[3..].replace('\\', "/"))
+        };
+        let root = to_mnt(&tmp.path(""));
+        let root = root.trim_end_matches('/');
+        for p in [
+            format!("{}/sub/../notes.txt", root),
+            format!("{}/sub/../sub/../notes.txt", root),
+            format!("{}/notes.txt.", root),
+            format!("{}/notes.txt ", root),
+            format!("{}/notes.txt::$DATA", root),
+        ] {
+            assert_eq!(validate_terminal_target(&p), Ok(TargetPath::Linux(p.clone())), "{}", p);
+        }
+        // Where both agree, a plain file is still refused, including via `.`.
+        for p in [to_mnt(&file), format!("{}/./notes.txt", root)] {
+            assert_eq!(
+                validate_terminal_target(&p),
+                Err(format!("\"{}\" is not a folder.", p))
+            );
         }
     }
 }
