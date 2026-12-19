@@ -32,10 +32,11 @@ pub fn save_config(json: String) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_env::set_env;
 
     #[test]
     fn test_config_path_contains_junction_and_config_json() {
-        std::env::set_var("APPDATA", "/tmp/test_appdata");
+        let _env = set_env(&[("APPDATA", "/tmp/test_appdata")]);
         let path = config_path();
         let s = path.to_string_lossy();
         assert!(s.contains("Junction"));
@@ -44,13 +45,15 @@ mod tests {
 
     #[test]
     fn test_get_username_returns_nonempty() {
+        // Reads USERNAME, which the defaults tests set.
+        let _env = set_env(&[]);
         let username = get_username();
         assert!(!username.is_empty());
     }
 
     #[test]
     fn test_load_config_returns_empty_when_no_file() {
-        std::env::set_var("APPDATA", "/nonexistent/path/that/does/not/exist");
+        let _env = set_env(&[("APPDATA", "/nonexistent/path/that/does/not/exist")]);
         let result = load_config();
         assert!(result.is_ok());
         assert_eq!(result.unwrap(), String::new());
