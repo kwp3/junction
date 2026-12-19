@@ -38,7 +38,7 @@ in the right tool on the right side of the WSL boundary.
 ## Features
 
 - 🗂️ **Shortcut cards for Windows and WSL2 folders**, colour-tagged by side
-- ⚡ **One click, the right tool.** Each shortcut opens in Explorer, a WSL2 terminal (Windows Terminal, falling back to `cmd`), or VS Code, or copies its path
+- ⚡ **One click, the right tool.** Each shortcut opens in Explorer, a WSL2 terminal (Windows Terminal, falling back to a plain WSL console window), or VS Code, or copies its path
 - 🔍 **Auto-detects Windows vs WSL2** from the path (`C:\...` vs `~/...` or `/mnt/...`)
 - 🎯 **8 sensible defaults on first launch**: Desktop, Downloads, Documents, `C:\`, WSL Home, `~/dev`, your Windows home from WSL, and the distro root
 - ✏️ **Fully editable**: add, rename, change the action, delete
@@ -53,7 +53,7 @@ in the right tool on the right side of the WSL boundary.
    say *"Windows protected your PC"*. Click **More info → Run anyway**.
 
 **Requirements:** Windows 10 or 11. Optional, depending on the actions you use:
-WSL2 (for WSL2 shortcuts), Windows Terminal (recommended; falls back to `cmd`),
+WSL2 (for WSL2 shortcuts), Windows Terminal (recommended; falls back to a plain WSL console window),
 and VS Code with `code` on your `PATH`.
 
 ## Build from source
