@@ -8,9 +8,12 @@ The v1.0.0 release and its `v1.0.0` tag were deleted with the owner's approval,
 after a verified offline backup of the installers, the release notes and the
 pre-rewrite history. The maintainer keeps that backup. This supersedes
 "v1.0.0 keeps the old history, so we ship v1.0.1" below.
-- **A normal clone is small again.** The `v1.0.0` tag was the last ref pointing
-  at the pre-rewrite history, so a plain `git clone` (with tags) no longer
-  downloads it: it's about 330 KB. `git clone --no-tags` isn't needed anymore.
+
+- **A normal clone is small again.** The `v1.0.0` tag was the last tag or branch
+  pointing at the pre-rewrite history, so a plain `git clone` (with tags) no
+  longer downloads it: it's about 330 KB. `git clone --no-tags` isn't needed
+  anymore. (GitHub's read-only pull-request refs still reference that history,
+  but `git clone` doesn't fetch those.)
 - **The name `v1.0.0` can't be reused.** GitHub never allows the tag name of a
   deleted immutable release again in this repo. Releases had already moved past
   it, so this costs nothing; don't plan a release or tag named `v1.0.0`.
@@ -101,6 +104,7 @@ v1.0.0 was retired on 2026-12-19, a normal clone with tags is small too.)
 **Superseded:** v1.0.0 and its tag were retired on 2026-12-19; see
 "2026-12-19: v1.0.0 release and tag retired" above. The text below is the
 original decision.
+
 v1.0.0 was published with immutable releases enabled, so GitHub will not move
 its tag. The tag still points at the pre-rewrite history, and a normal
 `git clone` fetches all tags, so it still downloads ~543 MB. We therefore
@@ -227,6 +231,7 @@ in Tauri's own template. The `test` block is unchanged.
 ### First release is v1.0.0
 (v1.0.0 was later retired; the first published version is now v1.0.1. See
 "2026-12-19: v1.0.0 release and tag retired".)
+
 First release is v1.0.0 (Ken, 2026-12-16). The version is 1.0.0 in `src-tauri/tauri.conf.json`,
 `src-tauri/Cargo.toml` and `package.json`, so the release tag check expects
 `v1.0.0` and the installers are named `junction_1.0.0_x64-setup.exe` and
