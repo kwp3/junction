@@ -136,7 +136,7 @@ ships an MSI/NSIS installer, so both workflows use Windows runners.
   it compiles the same release binary.
 - `release.yml` (tags `v*`): tests, then `tauri-apps/tauri-action` builds the
   installers and attaches them to a **draft** release. A human publishes it.
-  The tag should match `version` in `src-tauri/tauri.conf.json` (currently `1.0.1`).
+  The tag should match `version` in `src-tauri/tauri.conf.json` (currently `1.0.2`).
 No tag or release was created as part of this work.
 
 ### MIT license (pending Ken's confirmation)
@@ -173,7 +173,7 @@ release before any installer is built.
 release. If a release for the tag already exists and is published, it replaces
 the installers on the live release. Before any build work, `release.yml` now:
 1. Fails unless the tag is exactly `v` + `version` from
-   `src-tauri/tauri.conf.json` (so `v1.0.1` today), so installers are never
+   `src-tauri/tauri.conf.json` (so `v1.0.2` today), so installers are never
    labelled with a different version than the tag.
 2. Lists the repo's releases with `gh api` (the list endpoint includes drafts;
    the by-tag endpoint does not) and fails with a clear message if the tag's
