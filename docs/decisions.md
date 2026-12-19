@@ -2,6 +2,28 @@
 
 Non-obvious choices and the reasons behind them. Newest first.
 
+## 2026-12-19: Security follow-ups to the 2026-12-17 hardening
+
+### Explorer gets the checked path, always quoted (`src-tauri/src/commands/open.rs`)
+
+- **The folder check and the launch now use the same string.** Windows resolves `.` and `..` segments as text before it looks at the disk, so a path whose last part is `..` after a file name passed the "must be an existing folder" check as the parent folder, while Explorer was handed the raw text and read it its own way. `validate_windows_target` now normalizes the path first, checks that form and returns it, so Explorer and VS Code receive exactly the folder that was checked (`C:/a/./b/..` becomes `C:\a`).
+- **Normalized with `std::path::absolute`, not `std::fs::canonicalize`.** `absolute` is the same `GetFullPathNameW` text normalization Windows applies when it opens a path, which is all that's needed to make "checked" and "launched" the same. `canonicalize` also resolves junctions, symlinks, `subst` and mapped drives and 8.3 short names, and returns `\\?\` / `\\?\UNC\` paths that would need stripping. That would change what valid shortcuts open (or how they show in Explorer's address bar), and `canonicalize` is known to fail on some network and RAM-disk volumes. `absolute` needs no prefix handling and no new crate. Normal paths come back unchanged; `/` becomes `\`, and a trailing separator or a drive root stays as typed.
+- **Explorer's argument is always quoted, not refused for `,`.** explorer.exe parses its own command line and treats an unquoted `,` as a separator between its options, and Rust only adds quotes when an argument contains a space. The path is now always written as `"<folder>"` with `raw_arg`. `,` is legal in folder names (like `;`, which we kept working on 2026-12-17), so quoting keeps those folders working where refusing would break them. Nothing inside needs escaping: paths with `"` are already refused, and Explorer reads backslashes literally (checked: `"C:\"` and `"...\My Dir\"` open the right folder). A side effect: a Windows path with a space and a trailing `\` used to reach Explorer as `"...\My Dir\\"` (Rust's C-runtime quoting) and opened Documents; it now opens the folder.
+- The terminal route is unchanged: it starts `wsl.exe`, which only changes directory and can't run the path as a program.
+
+### Release workflow split into build and release jobs (`.github/workflows/release.yml`)
+
+- **The build runs with a read-only token.** Before, one job had `contents: write` for everything, including `npm ci`, the tests and the cargo build, so any build script could use the write token. Now the `build` job (`contents: read`) checks out, runs the tests, runs `npm run tauri build` and uploads the NSIS `-setup.exe` and the `.msi` as a workflow artifact (`windows-installers`, kept 7 days).
+- **A small `draft-release` job has `contents: write`** and only downloads that artifact and calls the GitHub API with `gh`: no checkout, no npm, no cargo. It checks there is exactly one setup.exe and one .msi, then creates the draft release (same title and body as before) or, if a draft for the tag already exists, replaces its installers. It runs on `ubuntu-latest` because it builds nothing.
+- **tauri-action is no longer used.** In the build job it would only run `tauri build`, which `npm run tauri build` does directly with the same `tauri.conf.json` bundle settings, and the release job doesn't have the code tauri-action needs. Creating the release with `gh` keeps the write job free of third-party actions except the pinned download-artifact.
+- **The release guard runs twice.** The build job fails fast if the tag is already a published release (a read-only token can see published releases). The draft-release job repeats the full check, drafts included, right before it writes, because a draft is only visible with write access and because a release could be published while the build runs.
+- **New actions are pinned like the others:** actions/upload-artifact v7.0.2 (`cf430e0…`) and actions/download-artifact v8.0.2 (`9000827…`), checked against their tags on 2026-12-19. The other pins are unchanged and were re-checked against their tags the same day.
+- **Not tested with a real release run** (that needs a `v*` tag). Checked with actionlint 1.7.12 + shellcheck 0.12.0, and the release job's script was run locally with a stubbed `gh` for: new tag, published tag, existing draft, missing installer and an extra installer.
+
+### CI actions pinned (`.github/workflows/ci.yml`)
+
+- **ci.yml uses the same full-SHA pins and versions as release.yml** (checkout v7.0.1, setup-node v7.2.0, rust-toolchain `stable` branch with `toolchain: stable`, rust-cache v2.9.3), so a moved upstream tag can't change what runs on PRs, and Dependabot bumps both files together. Checkout also gets `persist-credentials: false`, as in release.yml; nothing in CI uses git with the token.
+
 ## 2026-12-17: Shortcut path hardening and release workflow hardening
 
 ### Shortcut path hardening (`src-tauri/src/commands/open.rs`)

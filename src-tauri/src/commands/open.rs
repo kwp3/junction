@@ -94,6 +94,27 @@ fn mnt_to_windows(path: &str) -> Option<String> {
     Some(format!("{}:\\{}", letter.to_ascii_uppercase(), tail))
 }
 
+/// Windows' own text normalization of a full path (`GetFullPathNameW`, via
+/// `std::path::absolute`): `/` becomes `\`, and `.` and `..` segments are
+/// resolved as text, before anything touches the disk.
+///
+/// The folder check and the program we launch must see the same string.
+/// Windows applies this normalization when it checks a path, so a raw path can
+/// pass [`require_dir`] as one folder while a program that parses its own
+/// command line (Explorer splits at commas) reads the raw text differently.
+/// Checking and launching the normalized form closes that gap.
+///
+/// Deliberately not `std::fs::canonicalize`: that also resolves junctions,
+/// symlinks, mapped and `subst` drives and 8.3 short names, and returns
+/// `\\?\` paths, so valid shortcuts would open somewhere that looks different.
+/// See docs/decisions.md ("Explorer gets the checked path, always quoted").
+fn normalize_windows_path(path: &str) -> Result<String, String> {
+    std::path::absolute(path)
+        .ok()
+        .and_then(|p| p.into_os_string().into_string().ok())
+        .ok_or_else(|| format!("Invalid path \"{}\".", path))
+}
+
 /// The path must be an existing folder (not a file, so Explorer can't be used
 /// to launch a program).
 fn require_dir(path: &str) -> Result<(), String> {
@@ -124,6 +145,7 @@ pub(crate) fn validate_windows_target(path: &str, app: &str) -> Result<String, S
             path
         ));
     };
+    let windows = normalize_windows_path(&windows)?;
     require_dir(&windows)?;
     Ok(windows)
 }
@@ -200,11 +222,27 @@ pub(crate) fn wsl_raw_args(target: &TargetPath) -> Vec<String> {
     wsl_args(target).iter().map(|a| quote_for_wsl(a)).collect()
 }
 
+/// Explorer's argument: the checked folder, always in double quotes.
+///
+/// explorer.exe parses its own command line and treats an unquoted `,` as a
+/// separator between options, and Rust only adds quotes when an argument
+/// contains a space. Inside quotes Explorer takes the text as one path, so
+/// real folders with `,` (or `;`, spaces) keep working. Validation refuses
+/// `"`, and Explorer reads backslashes literally (a trailing `\` before the
+/// closing quote is fine), so nothing needs escaping. Written with `raw_arg`.
+pub(crate) fn explorer_arg(folder: &str) -> String {
+    format!("\"{}\"", folder)
+}
+
 #[tauri::command]
 pub fn open_in_explorer(path: String) -> Result<(), String> {
     let folder = validate_windows_target(&path, "Explorer")?;
-    Command::new("explorer.exe")
-        .arg(&folder)
+    let mut explorer = Command::new("explorer.exe");
+    #[cfg(windows)]
+    explorer.raw_arg(explorer_arg(&folder));
+    #[cfg(not(windows))]
+    explorer.arg(&folder);
+    explorer
         .spawn()
         .map(|_| ())
         .map_err(|e| format!("Failed to open Explorer: {}", e))
@@ -533,5 +571,111 @@ mod path_tests {
         assert!(!is_windows_path("C:relative"));
         assert!(!is_windows_path("/mnt/c"));
         assert!(!is_windows_path("~"));
+    }
+
+    // --- Explorer: the checked path is the launched path, always quoted ---
+
+    #[test]
+    fn dot_dot_after_a_file_resolves_before_the_folder_check() {
+        // Every variant is either refused or turned into the real folder it
+        // resolves to, so the text Explorer gets has no ',' or '..' left over.
+        let tmp = TempDir::new("dotdot");
+        let base = tmp.child_dir("base");
+        std::fs::write(format!("{}\\tool.exe", base), b"x").unwrap();
+        std::fs::write(format!("{}\\to,ol.exe", base), b"x").unwrap();
+        let parent = tmp.0.to_string_lossy().into_owned();
+        let cases = [
+            (format!("{}\\tool.exe,\\..", base), base.clone()),
+            (format!("{}\\tool.exe,,,\\..", base), base.clone()),
+            (format!("{}\\tool.exe,\\..\\..", base), parent.clone()),
+            (format!("{}\\to,ol.exe\\..", base), base.clone()),
+            (format!("{}/tool.exe,/..", base.replace('\\', "/")), base.clone()),
+            (format!("{}\\tool.exe, x\\..", base), base.clone()),
+        ];
+        for (input, want) in cases {
+            for app in ["Explorer", "VS Code"] {
+                let got = validate_windows_target(&input, app);
+                assert_eq!(got, Ok(want.clone()), "{} {}", app, input);
+            }
+            assert_eq!(explorer_arg(&want), format!("\"{}\"", want));
+        }
+        // Without the trailing '..' it's still a file (or missing) and is refused.
+        let err = validate_windows_target(&format!("{}\\tool.exe", base), "Explorer");
+        assert!(err.unwrap_err().contains("not a folder"));
+        let err = validate_windows_target(&format!("{}\\tool.exe,", base), "Explorer");
+        assert!(err.is_err());
+    }
+
+    #[test]
+    fn system_file_followed_by_dot_dot_becomes_its_folder() {
+        let windir = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+        let sys32 = format!("{}\\System32", windir);
+        for input in [
+            format!("{}\\calc.exe,\\..", sys32),
+            format!("{}\\calc.exe,\\..\\.", sys32),
+            format!("{}/calc.exe,/..", sys32.replace('\\', "/")),
+        ] {
+            let got = validate_windows_target(&input, "Explorer").unwrap();
+            assert!(got.eq_ignore_ascii_case(&sys32), "{} -> {}", input, got);
+            assert!(!got.contains(',') && !got.contains(".."), "{}", got);
+        }
+        assert!(validate_windows_target(&format!("{}\\calc.exe", sys32), "Explorer").is_err());
+    }
+
+    #[test]
+    fn mnt_path_with_dot_dot_after_a_file_is_normalized_too() {
+        let tmp = TempDir::new("mntdotdot");
+        let base = tmp.child_dir("base");
+        std::fs::write(format!("{}\\tool.exe", base), b"x").unwrap();
+        let letter = &base[..1];
+        let mnt = format!(
+            "/mnt/{}/{}/tool.exe,/..",
+            letter.to_ascii_lowercase(),
+            base[3..].replace('\\', "/")
+        );
+        let want = format!("{}:\\{}", letter.to_ascii_uppercase(), &base[3..]);
+        assert_eq!(validate_windows_target(&mnt, "Explorer"), Ok(want));
+    }
+
+    #[test]
+    fn comma_folders_still_open_and_are_quoted_for_explorer() {
+        let tmp = TempDir::new("comma");
+        for name in ["a,b", "x, y; z", ",lead", "trail,", "c,d e", "R&D,1"] {
+            let dir = tmp.child_dir(name);
+            assert_eq!(validate_windows_target(&dir, "Explorer"), Ok(dir.clone()), "{}", name);
+            assert_eq!(validate_windows_target(&dir, "VS Code"), Ok(dir.clone()), "{}", name);
+            assert_eq!(validate_terminal_target(&dir), Ok(TargetPath::Windows(dir.clone())));
+            assert_eq!(explorer_arg(&dir), format!("\"{}\"", dir));
+        }
+    }
+
+    #[test]
+    fn explorer_arg_is_always_one_quoted_argument() {
+        assert_eq!(explorer_arg(r"C:\Users"), r#""C:\Users""#);
+        assert_eq!(explorer_arg(r"C:\"), r#""C:\""#);
+        assert_eq!(explorer_arg(r"C:\My Dir\"), r#""C:\My Dir\""#);
+        assert_eq!(explorer_arg(r"C:\a,b;c"), r#""C:\a,b;c""#);
+        assert_eq!(explorer_arg(r"\\server\share\x,y"), r#""\\server\share\x,y""#);
+    }
+
+    #[test]
+    fn windows_paths_are_normalized_as_text_only() {
+        let tmp = TempDir::new("norm");
+        let dir = tmp.child_dir("Proj");
+        std::fs::create_dir_all(format!("{}\\sub", dir)).unwrap();
+        // '/' and '.' / '..' segments become the plain backslash form.
+        let fwd = dir.replace('\\', "/");
+        assert_eq!(validate_windows_target(&fwd, "Explorer"), Ok(dir.clone()));
+        let dotted = format!("{}\\.\\sub\\..", dir);
+        assert_eq!(validate_windows_target(&dotted, "Explorer"), Ok(dir.clone()));
+        // A trailing separator and a drive root are kept as typed.
+        let with_sep = format!("{}\\", dir);
+        assert_eq!(validate_windows_target(&with_sep, "Explorer"), Ok(with_sep));
+        assert_eq!(validate_windows_target(r"C:\", "Explorer"), Ok(r"C:\".to_string()));
+        // A '..' that leads to a missing folder is still refused.
+        let missing = format!("{}\\..\\does-not-exist", dir);
+        assert!(validate_windows_target(&missing, "Explorer")
+            .unwrap_err()
+            .starts_with("Folder not found"));
     }
 }

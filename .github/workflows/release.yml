@@ -7,17 +7,19 @@ on:
     tags:
       - 'v*'
 
-# Read-only by default. Only the job that creates the draft release gets write
-# access. See docs/decisions.md ("Release workflow hardening").
+# Read-only by default. The build (npm ci, tests, cargo) runs with a read-only
+# token; only the small job that creates the draft release gets write access,
+# and it runs no repository code. See docs/decisions.md ("Release workflow
+# hardening" and "Release workflow split into build and release jobs").
 permissions:
   contents: read
 
 jobs:
-  windows-installer:
+  build:
     name: Build Windows installer
     runs-on: windows-latest
     permissions:
-      contents: write # tauri-action creates the draft release and uploads installers
+      contents: read
     timeout-minutes: 45
     steps:
       # Actions are pinned to full commit SHAs; the comment names the tag (or
@@ -49,25 +51,20 @@ jobs:
           TAG: ${{ github.ref_name }}
           REPO: ${{ github.repository }}
         run: |
-          # tauri-action ignores releaseDraft when a release for the tag already
-          # exists, and would replace the installers on a live release. Only
-          # continue if there is no release for this tag yet, or it is a draft.
-          # The list endpoint includes drafts (the by-tag endpoint does not).
+          # Early check with this job's read-only token, which can see
+          # published releases. The draft-release job repeats the full check
+          # (including drafts) right before it writes anything.
           $rows = gh api --paginate "repos/$env:REPO/releases?per_page=100" --jq '.[] | .tag_name + " " + (.draft | tostring)'
           if ($LASTEXITCODE -ne 0) {
             Write-Host "::error::Could not list releases for $env:REPO (gh exit $LASTEXITCODE)."
             exit 1
           }
           $found = @($rows | Where-Object { ($_ -split ' ')[0] -ceq $env:TAG })
-          if ($found.Count -eq 0) {
-            Write-Host "No release for $env:TAG yet; a new draft will be created."
-            exit 0
-          }
           if (@($found | Where-Object { ($_ -split ' ')[1] -ne 'true' }).Count -gt 0) {
             Write-Host "::error::Release $env:TAG is already PUBLISHED. Refusing to rebuild or replace its installers. Bump the version and push a new tag, or unpublish (convert to draft) on GitHub first."
             exit 1
           }
-          Write-Host "Draft release for $env:TAG exists; its assets will be updated."
+          Write-Host "No published release for $env:TAG."
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0 (v7)
         with:
@@ -96,14 +93,41 @@ jobs:
       - name: Rust tests
         run: cargo test --manifest-path src-tauri/Cargo.toml
 
-      - name: Build installers and create draft release
-        uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0.6.2 (v0)
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # The same build tauri-action ran before (tauri build with the NSIS and
+      # MSI bundles from tauri.conf.json), without any release token.
+      - name: Build installers
+        run: npm run tauri build
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (v7)
         with:
-          tagName: ${{ github.ref_name }}
-          releaseName: Junction ${{ github.ref_name }}
-          releaseBody: |
+          name: windows-installers
+          path: |
+            src-tauri/target/release/bundle/nsis/*-setup.exe
+            src-tauri/target/release/bundle/msi/*.msi
+          if-no-files-found: error
+          retention-days: 7
+
+  draft-release:
+    name: Create draft release
+    needs: build
+    # Only downloads the built installers and calls the GitHub API: no
+    # checkout, no npm, no cargo.
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the draft release and upload the installers
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2 (v8)
+        with:
+          name: windows-installers
+          path: installers
+
+      - name: Create or update the draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          RELEASE_BODY: |
             ## Install
 
             Download **`junction_*_x64-setup.exe`** below and run it (or use the `.msi` if you prefer).
@@ -112,5 +136,28 @@ jobs:
             click **More info → Run anyway**.
 
             Requires Windows 10/11. WSL2, Windows Terminal and VS Code are optional and only needed for their shortcut actions.
-          releaseDraft: true
-          prerelease: false
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          exe=(installers/nsis/*-setup.exe)
+          msi=(installers/msi/*.msi)
+          if [ "${#exe[@]}" -ne 1 ] || [ "${#msi[@]}" -ne 1 ]; then
+            echo "::error::Expected one setup.exe and one .msi, found: $(find installers -type f | tr '\n' ' ')"
+            exit 1
+          fi
+          # Release guard (docs/decisions.md): never touch a published
+          # release. The list endpoint includes drafts (the by-tag one does not).
+          # The tag reaches jq through $ENV, not by pasting it into the filter.
+          # shellcheck disable=SC2016
+          state=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[] | select(.tag_name == $ENV.TAG) | .draft')
+          if [ -z "$state" ]; then
+            printf '%s' "$RELEASE_BODY" > "$RUNNER_TEMP/notes.md"
+            gh release create "$TAG" --verify-tag --draft --title "Junction $TAG" --notes-file "$RUNNER_TEMP/notes.md" "${exe[0]}" "${msi[0]}"
+            echo "Created draft release $TAG."
+          elif grep -qv '^true$' <<<"$state"; then
+            echo "::error::Release $TAG is already PUBLISHED. Refusing to replace its installers. Bump the version and push a new tag, or unpublish (convert to draft) on GitHub first."
+            exit 1
+          else
+            gh release upload "$TAG" --clobber "${exe[0]}" "${msi[0]}"
+            echo "Draft release $TAG exists; its installers were replaced."
+          fi
