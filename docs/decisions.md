@@ -2,6 +2,23 @@
 
 Non-obvious choices and the reasons behind them. Newest first.
 
+## 2026-12-19: v1.0.0 release and tag retired
+
+The v1.0.0 release and its `v1.0.0` tag were deleted with the owner's approval,
+after a verified offline backup of the installers, the release notes and the
+pre-rewrite history. The maintainer keeps that backup. This supersedes
+"v1.0.0 keeps the old history, so we ship v1.0.1" below.
+- **A normal clone is small again.** The `v1.0.0` tag was the last ref pointing
+  at the pre-rewrite history, so a plain `git clone` (with tags) no longer
+  downloads it: it's about 330 KB. `git clone --no-tags` isn't needed anymore.
+- **The name `v1.0.0` can't be reused.** GitHub never allows the tag name of a
+  deleted immutable release again in this repo. Releases had already moved past
+  it, so this costs nothing; don't plan a release or tag named `v1.0.0`.
+- **The first published version is now v1.0.1.** Anyone who installed 1.0.0
+  keeps a working app, and newer installers use the same app identity, so
+  installing one upgrades it in place. Any winget
+  listing should point at the latest release, not at v1.0.0.
+
 ## 2026-12-19: Path edge cases (`src-tauri/src/commands/open.rs`)
 
 - **Error messages repeat the path as typed.** Since the 2026-12-19 follow-ups, Explorer and VS Code check and launch the normalized path (`C:/a/./b` becomes `C:\a\b`), and the "Folder not found" / "is not a folder" messages showed that normalized form. `require_dir` now takes the path to check and the path to show separately, so the message repeats exactly what is on the shortcut card. Checking and launching still use the normalized path. This also applies to `/mnt/<drive>/...` paths in Explorer and VS Code: the message shows the `/mnt/...` text that was typed, not the `C:\...` form it was checked as.
@@ -77,9 +94,13 @@ was force-pushed from `f4da24a` to `85ef62b`. The tree at the tip is
 byte-identical, and each of the 22 commits matches its original apart from
 those two paths. A clone without tags is now ~270 KB. A full backup of the old
 history is at `C:\Users\ken\backups\junction-pre-rewrite-20261217.git` on
-Ken's PC. Clones made before the rewrite are invalid; clone again.
+Ken's PC. Clones made before the rewrite are invalid; clone again. (Since
+v1.0.0 was retired on 2026-12-19, a normal clone with tags is small too.)
 
-### v1.0.0 keeps the old history, so we ship v1.0.1
+### v1.0.0 keeps the old history, so we ship v1.0.1 (superseded 2026-12-19)
+**Superseded:** v1.0.0 and its tag were retired on 2026-12-19; see
+"2026-12-19: v1.0.0 release and tag retired" above. The text below is the
+original decision.
 v1.0.0 was published with immutable releases enabled, so GitHub will not move
 its tag. The tag still points at the pre-rewrite history, and a normal
 `git clone` fetches all tags, so it still downloads ~543 MB. We therefore
@@ -87,8 +108,8 @@ release v1.0.1 from the rewritten `main` (no code changes, only the version
 bump in `package.json`, `package-lock.json`, `src-tauri/tauri.conf.json`,
 `src-tauri/Cargo.toml` and `src-tauri/Cargo.lock`) and retire v1.0.0 and its
 tag once v1.0.1 is published, if GitHub allows removing an immutable release.
-Until then, `git clone --no-tags` gives the small download. Any winget listing
-should point at v1.0.1.
+Until then, `git clone --no-tags` gave the small download (no longer needed
+since the retirement). Any winget listing should point at v1.0.1.
 
 ## 2026-12-17: Vite 5 -> 6.4.6 and Vitest 3 -> 4.1.12 (dev-only Dependabot alerts)
 
@@ -204,6 +225,8 @@ instead of silently moving to another port), `server.watch.ignored:
 in Tauri's own template. The `test` block is unchanged.
 
 ### First release is v1.0.0
+(v1.0.0 was later retired; the first published version is now v1.0.1. See
+"2026-12-19: v1.0.0 release and tag retired".)
 First release is v1.0.0 (Ken, 2026-12-16). The version is 1.0.0 in `src-tauri/tauri.conf.json`,
 `src-tauri/Cargo.toml` and `package.json`, so the release tag check expects
 `v1.0.0` and the installers are named `junction_1.0.0_x64-setup.exe` and
