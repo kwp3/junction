@@ -3,6 +3,8 @@
 
 mod commands;
 mod defaults;
+#[cfg(test)]
+mod test_env;
 
 fn main() {
     tauri::Builder::default()

@@ -224,3 +224,6 @@ The temp folder with the seeded demo config is created, and the app launched,
 inside the `try` whose `finally` deletes it. Previously
 `Process.Start` ran before the `try`, so a failed launch (e.g. `-Exe`
 pointing at an invalid executable) left a temp copy of the seed config behind.
+
+### Rust tests that touch environment variables hold one lock
+Tests that set an environment variable (USERNAME, APPDATA), or call code that reads one another test sets, start with `let _env = set_env(&[...]);` from `src-tauri/src/test_env.rs`. `cargo test` runs tests on parallel threads that share one process environment, so without it one test can overwrite another's value between set and read (this failed release run 50539338566, attempt 1). The guard takes one shared `std::sync::Mutex`, saves and sets the variables, and restores them when dropped, even if the test panics. We don't use `--test-threads=1`, which would only hide the race.

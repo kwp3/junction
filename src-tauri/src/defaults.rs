@@ -78,16 +78,17 @@ pub fn get_defaults() -> Vec<DefaultShortcut> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_env::set_env;
 
     #[test]
     fn test_get_defaults_returns_eight_shortcuts() {
-        std::env::set_var("USERNAME", "testuser");
+        let _env = set_env(&[("USERNAME", "testuser")]);
         assert_eq!(get_defaults().len(), 8);
     }
 
     #[test]
     fn test_defaults_embed_username_in_windows_paths() {
-        std::env::set_var("USERNAME", "ken");
+        let _env = set_env(&[("USERNAME", "ken")]);
         let defaults = get_defaults();
         let desktop = defaults.iter().find(|s| s.name == "Desktop").unwrap();
         assert!(desktop.path.contains("ken"));
@@ -95,7 +96,7 @@ mod tests {
 
     #[test]
     fn test_defaults_have_four_windows_and_four_wsl2() {
-        std::env::set_var("USERNAME", "testuser");
+        let _env = set_env(&[("USERNAME", "testuser")]);
         let defaults = get_defaults();
         let win_count = defaults.iter().filter(|s| s.os_tag == "windows").count();
         let wsl_count = defaults.iter().filter(|s| s.os_tag == "wsl2").count();
