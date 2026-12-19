@@ -72,6 +72,19 @@ fn is_windows_path(path: &str) -> bool {
     drive || path.starts_with(r"\\")
 }
 
+/// A Win32 device or verbatim path: `\\?\...` (including `\\?\UNC\...`) or
+/// `\\.\...`. These skip Windows' normal path handling, and Explorer can't
+/// open them (it shows Documents instead), so Explorer and VS Code refuse them.
+/// A plain UNC path (`\\server\share`) is not a device path.
+fn is_device_path(path: &str) -> bool {
+    let b = path.as_bytes();
+    b.len() >= 3
+        && b[0] == b'\\'
+        && b[1] == b'\\'
+        && (b[2] == b'?' || b[2] == b'.')
+        && (b.len() == 3 || b[3] == b'\\' || b[3] == b'/')
+}
+
 /// `~`, `~/...` or an absolute Linux path.
 fn is_linux_path(path: &str) -> bool {
     path == "~" || path.starts_with("~/") || path.starts_with('/')
@@ -108,21 +121,53 @@ fn mnt_to_windows(path: &str) -> Option<String> {
 /// symlinks, mapped and `subst` drives and 8.3 short names, and returns
 /// `\\?\` paths, so valid shortcuts would open somewhere that looks different.
 /// See docs/decisions.md ("Explorer gets the checked path, always quoted").
-fn normalize_windows_path(path: &str) -> Result<String, String> {
+///
+/// `shown` is the path as the user typed it, used in the error message.
+fn normalize_windows_path(path: &str, shown: &str) -> Result<String, String> {
     std::path::absolute(path)
         .ok()
         .and_then(|p| p.into_os_string().into_string().ok())
-        .ok_or_else(|| format!("Invalid path \"{}\".", path))
+        .ok_or_else(|| format!("Invalid path \"{}\".", shown))
 }
 
 /// The path must be an existing folder (not a file, so Explorer can't be used
 /// to launch a program).
-fn require_dir(path: &str) -> Result<(), String> {
+///
+/// `path` is what gets checked (and later launched); `shown` is the path as the
+/// user typed it, which is what the error message repeats back. They differ
+/// once a path has been translated from `/mnt/...` or normalized.
+fn require_dir(path: &str, shown: &str) -> Result<(), String> {
     match std::fs::metadata(path) {
         Ok(meta) if meta.is_dir() => Ok(()),
-        Ok(_) => Err(format!("\"{}\" is not a folder.", path)),
-        Err(_) => Err(format!("Folder not found: {}", path)),
+        Ok(_) => Err(not_a_folder(shown)),
+        Err(_) => Err(format!("Folder not found: {}", shown)),
     }
+}
+
+fn not_a_folder(shown: &str) -> String {
+    format!("\"{}\" is not a folder.", shown)
+}
+
+/// Longest folder path explorer.exe opens. From 260 UTF-16 characters
+/// (`MAX_PATH`) on it silently opens Documents instead, even with long paths
+/// enabled in Windows. A trailing `\` doesn't count: Explorer drops it.
+pub(crate) const EXPLORER_MAX_PATH: usize = 259;
+
+/// Explorer can't open a folder whose path is longer than
+/// [`EXPLORER_MAX_PATH`], so say so instead of letting it open Documents.
+/// VS Code and the terminal aren't limited this way. `shown` is the typed path.
+pub(crate) fn check_explorer_length(folder: &str, shown: &str) -> Result<(), String> {
+    let mut trimmed = folder;
+    while trimmed.len() > 3 && trimmed.ends_with('\\') {
+        trimmed = &trimmed[..trimmed.len() - 1];
+    }
+    if trimmed.encode_utf16().count() > EXPLORER_MAX_PATH {
+        return Err(format!(
+            "Explorer can't open folders whose path is longer than {} characters: {}",
+            EXPLORER_MAX_PATH, shown
+        ));
+    }
+    Ok(())
 }
 
 /// Validates a path for a Windows program (Explorer, VS Code) and returns the
@@ -130,6 +175,12 @@ fn require_dir(path: &str) -> Result<(), String> {
 /// other WSL paths are refused, because those programs can't open them.
 pub(crate) fn validate_windows_target(path: &str, app: &str) -> Result<String, String> {
     check_common(path)?;
+    if is_device_path(path) {
+        return Err(format!(
+            "{} can't open \"{}\": paths starting with \\\\?\\ or \\\\.\\ aren't supported. Use a normal path like C:\\... or \\\\server\\share\\...",
+            app, path
+        ));
+    }
     let windows = if is_windows_path(path) {
         path.to_string()
     } else if let Some(mapped) = mnt_to_windows(path) {
@@ -145,8 +196,8 @@ pub(crate) fn validate_windows_target(path: &str, app: &str) -> Result<String, S
             path
         ));
     };
-    let windows = normalize_windows_path(&windows)?;
-    require_dir(&windows)?;
+    let windows = normalize_windows_path(&windows, path)?;
+    require_dir(&windows, path)?;
     Ok(windows)
 }
 
@@ -155,9 +206,12 @@ pub(crate) fn validate_windows_target(path: &str, app: &str) -> Result<String, S
 pub(crate) fn validate_terminal_target(path: &str) -> Result<TargetPath, String> {
     check_common(path)?;
     if is_windows_path(path) {
-        require_dir(path)?;
+        require_dir(path, path)?;
         Ok(TargetPath::Windows(path.to_string()))
     } else if is_linux_path(path) {
+        if mnt_path_is_a_windows_file(path) {
+            return Err(not_a_folder(path));
+        }
         Ok(TargetPath::Linux(path.to_string()))
     } else {
         Err(format!(
@@ -167,6 +221,50 @@ pub(crate) fn validate_terminal_target(path: &str) -> Result<TargetPath, String>
     }
 }
 
+/// True when a `/mnt/<drive>/...` path is an ordinary file on that Windows
+/// drive, so the terminal can say "not a folder" instead of starting WSL.
+///
+/// Only a positive answer is used: a missing path, a folder, a mount that isn't
+/// a Windows drive and anything Windows can't read still go to wsl.exe as
+/// before. The check runs only when Windows and WSL must look up the same
+/// thing (see [`windows_and_wsl_read_mnt_path_alike`]); otherwise the path
+/// goes to WSL unchecked.
+fn mnt_path_is_a_windows_file(path: &str) -> bool {
+    if !windows_and_wsl_read_mnt_path_alike(path) {
+        return false;
+    }
+    match mnt_to_windows(path) {
+        Some(windows) => std::fs::metadata(windows).map(|m| m.is_file()).unwrap_or(false),
+        None => false,
+    }
+}
+
+/// True when every component of a `/mnt/...` path means the same name to
+/// Windows (Win32 path rules) as to WSL (Linux rules on the drvfs mount), so a
+/// Windows lookup finds the same thing `wsl.exe --cd` would.
+///
+/// Win32 rewrites some path text before it touches the disk; Linux doesn't:
+/// - `..` is resolved as text by Windows, but after following symlinks and
+///   junctions by Linux (`alias/../x` can be two different places).
+/// - Trailing dots and spaces are stripped by Windows (`notes.txt.` becomes
+///   `notes.txt`), while in WSL they are part of a real name.
+/// - `:` selects an NTFS stream in Windows (`notes.txt::$DATA` is the file),
+///   but is an ordinary character in WSL, as are `* ? < > |`. drvfs stores
+///   those as private-use characters U+F000-U+F0FF, so those are skipped too.
+/// - `\` is a separator in Windows but part of a name in Linux.
+///
+/// A single `.` and 8.3 short names (`PROGRA~1`) resolve the same way in both,
+/// so they're still checked.
+fn windows_and_wsl_read_mnt_path_alike(path: &str) -> bool {
+    path.split('/').all(|part| {
+        part != ".."
+            && (part == "." || !(part.ends_with('.') || part.ends_with(' ')))
+            && !part.chars().any(|c| {
+                matches!(c, '\\' | ':' | '*' | '?' | '<' | '>' | '|' | '"')
+                    || ('\u{F000}'..='\u{F0FF}').contains(&c)
+            })
+    })
+}
 /// Makes a path safe to pass through Windows Terminal's command line.
 ///
 /// wt.exe starts a new command at every `;` not preceded by `\`, even inside a
@@ -237,6 +335,7 @@ pub(crate) fn explorer_arg(folder: &str) -> String {
 #[tauri::command]
 pub fn open_in_explorer(path: String) -> Result<(), String> {
     let folder = validate_windows_target(&path, "Explorer")?;
+    check_explorer_length(&folder, &path)?;
     let mut explorer = Command::new("explorer.exe");
     #[cfg(windows)]
     explorer.raw_arg(explorer_arg(&folder));
@@ -677,5 +776,185 @@ mod path_tests {
         assert!(validate_windows_target(&missing, "Explorer")
             .unwrap_err()
             .starts_with("Folder not found"));
+    }
+
+    // --- path edge cases (2026-12-19 follow-up) ---
+
+    #[test]
+    fn error_toasts_show_the_path_as_typed() {
+        let tmp = TempDir::new("typed");
+        let dir = tmp.child_dir("Proj");
+        let file = tmp.child_file("notes.txt");
+        // Typed with '/' and '.' segments: checked in normalized form, but the
+        // message repeats exactly what was typed.
+        let missing = format!("{}/./junction-missing", dir.replace('\\', "/"));
+        for app in ["Explorer", "VS Code"] {
+            assert_eq!(
+                validate_windows_target(&missing, app),
+                Err(format!("Folder not found: {}", missing))
+            );
+        }
+        let file_typed = format!("{}/./notes.txt", tmp.0.to_string_lossy().replace('\\', "/"));
+        assert_eq!(
+            validate_windows_target(&file_typed, "Explorer"),
+            Err(format!("\"{}\" is not a folder.", file_typed))
+        );
+        // A /mnt path is checked as C:\... but shown as typed.
+        let letter = &file[..1];
+        let mnt_file = format!("/mnt/{}/{}", letter.to_ascii_lowercase(), file[3..].replace('\\', "/"));
+        assert_eq!(
+            validate_windows_target(&mnt_file, "VS Code"),
+            Err(format!("\"{}\" is not a folder.", mnt_file))
+        );
+        // Plain paths read exactly as before.
+        let plain_missing = tmp.path("nope");
+        assert_eq!(
+            validate_windows_target(&plain_missing, "Explorer"),
+            Err(format!("Folder not found: {}", plain_missing))
+        );
+        assert_eq!(
+            validate_windows_target(&file, "Explorer"),
+            Err(format!("\"{}\" is not a folder.", file))
+        );
+    }
+
+    #[test]
+    fn device_and_verbatim_paths_are_refused_for_windows_apps() {
+        let tmp = TempDir::new("device");
+        let dir = tmp.child_dir("Real");
+        let unc_tail = dir.replacen(':', "$", 1); // C:\x -> C$\x
+        for p in [
+            format!(r"\\?\{}", dir),
+            format!(r"\\.\{}", dir),
+            format!(r"\\?\UNC\localhost\{}", unc_tail),
+            format!(r"\\?/{}", dir),
+            r"\\.\".to_string(),
+            r"\\?".to_string(),
+        ] {
+            for app in ["Explorer", "VS Code"] {
+                let err = validate_windows_target(&p, app).unwrap_err();
+                assert!(err.starts_with(&format!("{} can't open \"{}\"", app, p)), "{}", err);
+                assert!(err.contains(r"\\?\ or \\.\"), "{}", err);
+            }
+        }
+        // Plain UNC paths and normal drive paths are not device paths.
+        assert!(!is_device_path(r"\\server\share"));
+        assert!(!is_device_path(r"\\wsl.localhost\Ubuntu\home"));
+        assert!(!is_device_path(r"\\.server\share"));
+        assert!(!is_device_path(r"C:\Users"));
+        assert!(is_device_path(r"\\?\C:\Users"));
+        assert!(is_device_path(r"\\.\C:\Users"));
+        assert_eq!(validate_windows_target(&dir, "Explorer"), Ok(dir.clone()));
+    }
+
+    /// A folder whose path is exactly `len` characters, under `base`.
+    fn dir_of_length(base: &str, len: usize) -> String {
+        let mut p = base.to_string();
+        while p.len() < len {
+            let room = len - p.len() - 1; // one for the separator
+            let n = if room > 50 { if room - 50 == 1 { 49 } else { 50 } } else { room };
+            p = format!("{}\\{}", p, "x".repeat(n));
+        }
+        assert_eq!(p.len(), len);
+        std::fs::create_dir_all(&p).unwrap();
+        p
+    }
+
+    #[test]
+    fn explorer_refuses_folder_paths_it_cannot_open() {
+        let tmp = TempDir::new("long");
+        let base = tmp.child_dir("L");
+        let ok = dir_of_length(&base, EXPLORER_MAX_PATH);
+        let long = dir_of_length(&base, EXPLORER_MAX_PATH + 1);
+        let longer = dir_of_length(&base, 300);
+        // Up to 259 characters (a trailing '\' doesn't count) Explorer opens it.
+        assert_eq!(validate_windows_target(&ok, "Explorer"), Ok(ok.clone()));
+        assert_eq!(check_explorer_length(&ok, &ok), Ok(()));
+        let ok_sep = format!("{}\\", ok);
+        assert_eq!(check_explorer_length(&ok_sep, &ok_sep), Ok(()));
+        // From 260 it's refused, with the typed path in the message.
+        for p in [&long, &longer, &format!("{}\\", long)] {
+            let folder = validate_windows_target(p, "Explorer").unwrap();
+            let err = check_explorer_length(&folder, p).unwrap_err();
+            assert_eq!(
+                err,
+                format!("Explorer can't open folders whose path is longer than 259 characters: {}", p)
+            );
+            // VS Code and the terminal still accept it.
+            assert!(validate_windows_target(p, "VS Code").is_ok());
+            assert!(validate_terminal_target(p).is_ok());
+        }
+        // Characters are counted in UTF-16, like Windows does.
+        // 3 + 2 * 128 = 259 UTF-16 units (but 515 UTF-8 bytes): fits.
+        let wide = format!("C:\\{}", "\u{1F600}".repeat(128));
+        assert!(check_explorer_length(&wide, &wide).is_ok());
+        // One more unit is too long.
+        let wider = format!("{}x", wide);
+        assert!(check_explorer_length(&wider, &wider).is_err());
+        // Drive roots keep their separator.
+        assert_eq!(check_explorer_length(r"C:\", r"C:\"), Ok(()));
+    }
+
+    #[test]
+    fn terminal_says_not_a_folder_for_a_windows_file_under_mnt() {
+        let tmp = TempDir::new("mntfile");
+        let dir = tmp.child_dir("R&D");
+        let file = tmp.child_file("notes.txt");
+        let to_mnt = |p: &str| {
+            format!("/mnt/{}/{}", p[..1].to_ascii_lowercase(), p[3..].replace('\\', "/"))
+        };
+        let mnt_file = to_mnt(&file);
+        assert_eq!(
+            validate_terminal_target(&mnt_file),
+            Err(format!("\"{}\" is not a folder.", mnt_file))
+        );
+        // Folders, missing paths and names with '\' still go to WSL unchanged.
+        let mnt_dir = to_mnt(&dir);
+        assert_eq!(validate_terminal_target(&mnt_dir), Ok(TargetPath::Linux(mnt_dir.clone())));
+        let mnt_missing = to_mnt(&tmp.path("nope"));
+        assert_eq!(
+            validate_terminal_target(&mnt_missing),
+            Ok(TargetPath::Linux(mnt_missing.clone()))
+        );
+        let with_backslash = format!("{}\\", mnt_file);
+        assert_eq!(
+            validate_terminal_target(&with_backslash),
+            Ok(TargetPath::Linux(with_backslash.clone()))
+        );
+        for p in ["~", "/home/me/notes.txt", "/mnt/wsl"] {
+            assert_eq!(validate_terminal_target(p), Ok(TargetPath::Linux(p.to_string())));
+        }
+    }
+
+    #[test]
+    fn terminal_skips_the_mnt_file_check_where_windows_and_wsl_disagree() {
+        // Windows resolves `..` as text, WSL after following symlinks and
+        // junctions: `alias/../notes.txt` can be a folder in WSL while Windows
+        // looks at the unrelated file ROOT\notes.txt. Same for trailing dots
+        // and spaces (stripped by Windows) and `:` (an NTFS stream in Windows).
+        let tmp = TempDir::new("mntdotdot");
+        tmp.child_dir("sub");
+        let file = tmp.child_file("notes.txt");
+        let to_mnt = |p: &str| {
+            format!("/mnt/{}/{}", p[..1].to_ascii_lowercase(), p[3..].replace('\\', "/"))
+        };
+        let root = to_mnt(&tmp.path(""));
+        let root = root.trim_end_matches('/');
+        for p in [
+            format!("{}/sub/../notes.txt", root),
+            format!("{}/sub/../sub/../notes.txt", root),
+            format!("{}/notes.txt.", root),
+            format!("{}/notes.txt ", root),
+            format!("{}/notes.txt::$DATA", root),
+        ] {
+            assert_eq!(validate_terminal_target(&p), Ok(TargetPath::Linux(p.clone())), "{}", p);
+        }
+        // Where both agree, a plain file is still refused, including via `.`.
+        for p in [to_mnt(&file), format!("{}/./notes.txt", root)] {
+            assert_eq!(
+                validate_terminal_target(&p),
+                Err(format!("\"{}\" is not a folder.", p))
+            );
+        }
     }
 }
