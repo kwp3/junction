@@ -92,9 +92,9 @@ Clones were ~540 MB because `node_modules/` and Rust build output
 2026-12-17. `git filter-repo` removed both paths from every commit and `main`
 was force-pushed from `f4da24a` to `85ef62b`. The tree at the tip is
 byte-identical, and each of the 22 commits matches its original apart from
-those two paths. A clone without tags is now ~270 KB. A full backup of the old
-history is at `C:\Users\ken\backups\junction-pre-rewrite-20261217.git` on
-Ken's PC. Clones made before the rewrite are invalid; clone again. (Since
+those two paths. A clone without tags is now ~270 KB. The maintainer keeps a
+full offline backup of the old history. Clones made before the rewrite are
+invalid; clone again. (Since
 v1.0.0 was retired on 2026-12-19, a normal clone with tags is small too.)
 
 ### v1.0.0 keeps the old history, so we ship v1.0.1 (superseded 2026-12-19)
